@@ -365,7 +365,36 @@ const SERVERS=4;
 let room=null,roomReady=false,lobbyPeers=[],srvRoom=null,curSrv=0,srvSel=0,netMsg='',netMsgT=0;
 let localIdx=0,amHost=false,jt=0,myRound=0,hostRound=0,hostSeed=0,myAgain=0,pendingNew=true;
 let myShots=[],myTiles=[],myPicks=[],shotId=0,tileId=0,lastShot=0,lastTile=0,netFrame=0;
-(async()=>{try{if(window.claude&&window.claude.use){room=await window.claude.use('room');}}catch(e){room=null;}
+/* When the game runs on its own website (not inside Claude), talk to our own server instead. */
+function socketRoom(){return new Promise(resolve=>{
+  let ws=null,myId=null,done=false,alive=true;const rooms=new Map();
+  const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws';
+  const finish=v=>{if(!done){done=true;resolve(v);}};
+  function R(name){if(!rooms.has(name))rooms.set(name,{peers:new Map(),mine:{},subs:new Set(),timer:null});return rooms.get(name);}
+  function snap(name){const r=R(name),now=Date.now();const out=[{peer:myId||'me',by:null,isMe:true,sameTab:true,kind:'viewer',guest:false,presence:r.mine,updatedAt:now}];
+    for(const[id,v]of r.peers)if(id!==myId)out.push({peer:id,by:null,isMe:false,sameTab:false,kind:'viewer',guest:false,presence:v.p||{},updatedAt:v.t});return out;}
+  function notify(name){const r=R(name),ps=snap(name);for(const f of r.subs){try{f({peers:ps,joined:[],left:[],updated:[]});}catch(e){}}}
+  function sendRaw(m){if(ws&&ws.readyState===1)ws.send(JSON.stringify(m));}
+  function flush(name){const r=R(name);r.timer=null;sendRaw({t:'pres',r:name,p:r.mine});}
+  function api(name){const r=R(name);return{name,
+    presence(patch){for(const k in patch){if(patch[k]===null)delete r.mine[k];else r.mine[k]=patch[k];}if(!r.timer)r.timer=setTimeout(()=>flush(name),40);return Promise.resolve();},
+    peers:()=>snap(name),
+    onPeers(f){r.subs.add(f);setTimeout(()=>f({peers:snap(name),joined:[],left:[],updated:[]}),0);return()=>r.subs.delete(f);},
+    emit:()=>Promise.resolve(),on:()=>()=>{},connected:()=>!!ws&&ws.readyState===1,
+    leave(){sendRaw({t:'leave',r:name});rooms.delete(name);return Promise.resolve();},
+    join(n){R(n);sendRaw({t:'join',r:n});return Promise.resolve(api(n));}};}
+  function connect(){
+    try{ws=new WebSocket(url);}catch(e){finish(null);return;}
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch(_){return;}
+      if(m.t==='hello'){myId=m.id;for(const[name,r]of rooms){if(name!=='lobby')sendRaw({t:'join',r:name});sendRaw({t:'pres',r:name,p:r.mine});}finish(api('lobby'));return;}
+      if(!rooms.has(m.r))return;const r=R(m.r);
+      if(m.t==='peers'){const old=r.peers;r.peers=new Map();for(const x of m.list||[]){if(x.id===myId)continue;r.peers.set(x.id,{p:x.p,t:(old.get(x.id)||{}).t||Date.now()});}notify(m.r);}
+      else if(m.t==='pres'){r.peers.set(m.id,{p:m.p,t:Date.now()});notify(m.r);}};
+    ws.onclose=()=>{for(const[,r]of rooms)r.peers.clear();for(const name of rooms.keys())notify(name);if(alive)setTimeout(connect,2000);finish(null);};
+    ws.onerror=()=>{};}
+  R('lobby');connect();setTimeout(()=>finish(null),60000);
+});}
+(async()=>{try{if(window.claude&&window.claude.use){room=await window.claude.use('room');}else if(/^https?:$/.test(location.protocol)){room=await socketRoom();}}catch(e){room=null;}
   roomReady=true;
   if(room){room.onPeers(ch=>{lobbyPeers=ch.peers;},()=>{room=null;});room.presence({srv:null}).catch(()=>{});}})();
 const r1=v=>Math.round(v*10)/10;
@@ -530,7 +559,7 @@ function drawServers(){ctx.fillStyle=PAL[3];ctx.fillRect(0,0,W,H);ctx.fillStyle=
     txt('SERVER '+n,68,y+7,11,col);txt(c+'/2  '+(full?'FULL':c===1?'1 WAITING!':'EMPTY'),270,y+7,10,col,'right');}
   ctx.fillStyle=PAL[0];ctx.fillRect(120,SRV_BACK,80,20);ctx.fillStyle=PAL[3];ctx.fillRect(122,SRV_BACK+2,76,16);txt('BACK',W/2,SRV_BACK+5,10,PAL[0],'center');
   let m=netMsgT>0?netMsg:'';
-  if(!m){if(!roomReady)m='CONNECTING...';else if(!room)m='ONLINE ONLY WORKS WHEN THIS GAME IS SHARED';}
+  if(!m){if(!roomReady)m='CONNECTING...';else if(!room)m='CAN\'T REACH THE GAME SERVER';}
   if(m)txt(m,W/2,258,9,PAL[0],'center');}
 function drawWaiting(){ctx.fillStyle=PAL[3];ctx.fillRect(0,0,W,H);ctx.fillStyle=PAL[0];ctx.fillRect(6,6,W-12,3);ctx.fillRect(6,H-9,W-12,3);
   txt('SERVER '+curSrv,W/2,40,20,PAL[0],'center');
