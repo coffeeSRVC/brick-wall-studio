@@ -1,30 +1,37 @@
-// Bot Shooter online server.
-// Serves the game (index.html) and passes player moves and chat between computers.
+// Brick Wall Studio server.
+// Serves the games page and each game, and passes Bot Shooter moves and chat between computers.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
-const GAME_FILE = path.join(__dirname, 'index.html');
 const MAX_MSG = 8 * 1024;            // biggest message we accept (bytes)
 const MAX_ROOMS_PER_PLAYER = 4;
 const ROOM_NAME = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
 
-// ---- web page ----
+// ---- web pages ----
+// To add another game: upload its file, add a line here, and add a card in home.html.
+const PAGES = {
+  '/': 'home.html',
+  '/bot-shooter': 'index.html',
+  '/cozy-camper': 'cozy-camper.html',
+};
+function sendPage(res, file, fallback) {
+  fs.readFile(path.join(__dirname, file), (err, data) => {
+    if (err && fallback) return sendPage(res, fallback);
+    if (err) { res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('Game file missing: ' + file); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+}
 const server = http.createServer((req, res) => {
-  const url = req.url.split('?')[0];
-  if (url === '/' || url === '/index.html') {
-    fs.readFile(GAME_FILE, (err, data) => {
-      if (err) { res.writeHead(500); res.end('Game file missing'); return; }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      res.end(data);
-    });
-  } else if (url === '/health') {
-    res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok');
-  } else {
-    res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found');
-  }
+  let url = req.url.split('?')[0].toLowerCase();
+  if (url.length > 1) url = url.replace(/\/+$/, '').replace(/\.html$/, '') || '/';
+  if (url === '/index' || url === '/home') url = '/';
+  if (url === '/health') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); }
+  else if (Object.hasOwn(PAGES, url)) sendPage(res, PAGES[url], url === '/' ? 'index.html' : null);
+  else { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
 });
 
 // ---- rooms ----
@@ -61,6 +68,7 @@ wss.on('connection', ws => {
   ws.id = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
   ws.rooms = new Set(); ws.pres = new Map(); ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
+  ws.on('error', () => {});
   send(ws, { t: 'hello', id: ws.id });
   joinRoom(ws, 'lobby');
 
@@ -86,4 +94,4 @@ setInterval(() => {
   }
 }, 25000);
 
-server.listen(PORT, () => console.log('Bot Shooter running on port ' + PORT));
+server.listen(PORT, () => console.log('Brick Wall Studio running on port ' + PORT));
